@@ -1746,6 +1746,7 @@ summary.geosampa-group-label {
         <button class="btn-export" onclick="diagnosticoPoligonos()" title="Mostra quantos terrenos estão sem polígono desenhado">🔍 Diagnóstico de polígonos</button>
         <button class="btn-export" onclick="recuperarPoligonos()" title="Refaz o polígono dos terrenos que o perderam, usando o lote cadastral do GeoSampa no ponto (prévia + confirmação)">♻️ Recuperar polígonos</button>
         <button class="btn-export" onclick="restaurarAtasBackup()" title="Devolve ata, setor/quadra e coordenadas perdidos, a partir do backup Excel de 16/10/2026 (prévia + confirmação)">♻️ Restaurar atas (backup 16/10)</button>
+        <button class="btn-export" onclick="cdBuscarTodos()" title="Procura os terrenos que estão em condomínio e grava neles a lista de unidades com código de contribuinte (prévia + confirmação; só preenche terrenos que ainda não têm)">🏢 Unidades de condomínio (todos)</button>
       </div>
     </div>
     <div class="stats-bar" id="stats-bar"></div>
@@ -2357,6 +2358,15 @@ summary.geosampa-group-label {
       <div class="field" style="padding-top:4px;border-top:1px dashed var(--border);">
         <label style="margin-bottom:6px;">📎 Histórico de recebimento</label>
         <div id="recebimento-historico-grid" style="display:flex;flex-wrap:wrap;gap:8px;margin-bottom:8px;"></div>
+        <div id="receb-link-onedrive-wrap" style="display:flex;gap:6px;align-items:center;margin-bottom:8px;flex-wrap:wrap;">
+          <span style="font-size:11px;color:#6b7280;white-space:nowrap;">🔗 Link da pasta (OneDrive):</span>
+          <input type="text" id="f-link-pasta-onedrive" placeholder="Cole o link de compartilhamento da pasta do terreno"
+            style="flex:1;min-width:180px;font-size:11px;padding:4px 8px;border:1px solid #d1d5db;border-radius:6px;font-family:var(--sans);">
+          <button type="button" onclick="_recebSalvarLinkOneDrive()"
+            style="font-size:11px;padding:4px 10px;border-radius:6px;border:1px solid #00B0B9;background:none;color:#00B0B9;cursor:pointer;font-family:var(--sans);">Salvar link</button>
+          <button type="button" onclick="_recebTestarLinkOneDrive()"
+            style="font-size:11px;padding:4px 10px;border-radius:6px;border:1px solid #1a3c4d;background:none;color:#1a3c4d;cursor:pointer;font-family:var(--sans);">Abrir</button>
+        </div>
         <div id="recebimento-paste-area"
           style="border:2px dashed #d1d5db;border-radius:8px;padding:12px;text-align:center;cursor:pointer;color:#9ca3af;font-size:12px;transition:border-color .15s;user-select:none;"
           onclick="document.getElementById('recebimento-file-input').click()"
@@ -3395,6 +3405,14 @@ function _itbiPanelDrag(e){
 
 // ── HISTÓRICO DE RECEBIMENTO ──────────────────────────────────────────────────
 function _recebRenderGrid(){
+  // Link da pasta no OneDrive (aditivo): preenche o campo com o que está salvo no terreno
+  try{
+    const _elLk = document.getElementById('f-link-pasta-onedrive');
+    if(_elLk && document.activeElement!==_elLk){
+      const _tLk = editingId ? terrenos.find(x=>x.id===editingId) : null;
+      _elLk.value = (_tLk && _tLk.link_pasta_onedrive) || '';
+    }
+  }catch(_){}
   const grid = document.getElementById('recebimento-historico-grid');
   if(!grid) return;
   if(!_recebimentoImgs.length){ grid.innerHTML=''; return; }
@@ -3464,9 +3482,35 @@ function _recebZoomImg(i){
 // hora em vez de só salvo em disco. Cai pro download bruto se algo falhar.
 // Anexo que ficou só na pasta de rede (base64 removido do Firestore): busca o
 // arquivo no servidor (pasta do terreno → "E-mail do Terreno") e abre.
+function _recebLinkOneDriveValido(v){ return /^https:\/\/[^\s]+$/i.test(String(v||'').trim()); }
+async function _recebSalvarLinkOneDrive(){
+  const el = document.getElementById('f-link-pasta-onedrive'); if(!el) return;
+  const v = el.value.trim();
+  const t = editingId ? terrenos.find(x=>x.id===editingId) : null;
+  if(!t){ showToast('⚠️ Salve o terreno antes de gravar o link da pasta.', 5000); return; }
+  if(v && !_recebLinkOneDriveValido(v)){ showToast('⚠️ O link precisa começar com https://', 5000); return; }
+  if(!v && t.link_pasta_onedrive && !confirm('Remover o link da pasta deste terreno?')) return;
+  try{
+    // grava SÓ este campo (não mexe em mais nada do cadastro)
+    await dbUpdateTerreno(t.id, { link_pasta_onedrive: v });
+    t.link_pasta_onedrive = v;
+    showToast(v ? '🔗 Link da pasta salvo.' : 'Link da pasta removido.');
+  }catch(e){
+    showToast('⚠️ Não consegui salvar o link: '+e.message, 7000);
+  }
+}
+function _recebTestarLinkOneDrive(){
+  const v = (document.getElementById('f-link-pasta-onedrive')?.value||'').trim();
+  if(!_recebLinkOneDriveValido(v)){ showToast('⚠️ Cole um link começando com https://', 5000); return; }
+  window.open(v,'_blank','noopener');
+}
 async function _recebAbrirDaPasta(i){
   const img = _recebimentoImgs[i]; if(!img) return;
   const t = editingId ? terrenos.find(x=>x.id===editingId) : null;
+  // Link da pasta no OneDrive: no site público (sem servidor local com acesso à rede) abre direto o link.
+  const _linkOD = (t && t.link_pasta_onedrive || '').trim();
+  const _temLinkOD = _recebLinkOneDriveValido(_linkOD);
+  if(_temLinkOD && API_BASE !== ''){ showToast('📁 Abrindo a pasta no OneDrive…'); window.open(_linkOD,'_blank','noopener'); return; }
   const endereco = t?.endereco || document.getElementById('f-endereco')?.value || '';
   if(!endereco && !t?.pasta_rede){ showToast('⚠️ Salve o terreno antes de abrir o anexo.'); return; }
   showToast('🔍 Buscando arquivo na pasta de rede…');
@@ -3482,6 +3526,7 @@ async function _recebAbrirDaPasta(i){
     const a = document.createElement('a'); a.href = url; a.download = img.nome||'arquivo';
     document.body.appendChild(a); a.click(); a.remove();
   }catch(e){
+    if(_temLinkOD){ showToast('📁 Não achei na rede — abrindo a pasta no OneDrive…'); window.open(_linkOD,'_blank','noopener'); return; }
     showToast('⚠️ Não consegui abrir o arquivo da pasta: '+e.message, 7000);
   }
 }
@@ -7810,8 +7855,9 @@ function _declivElevProp(props){
   for(const k of Object.keys(props)){ if(k.startsWith('_')) continue; const v=parseFloat(props[k]); if(isFinite(v) && v>=500 && v<=1300 && String(props[k]).trim()!=='') return v; }
   return null;
 }
-async function _declivBuscarCurvas(rings){
-  const lats=rings.flat().map(c=>c[0]), lngs=rings.flat().map(c=>c[1]), m=0.0008; // ~90 m de margem
+async function _declivBuscarCurvas(rings, m){
+  m = m || 0.0008; // ~90 m de margem (padrão)
+  const lats=rings.flat().map(c=>c[0]), lngs=rings.flat().map(c=>c[1]);
   const q=`minLat=${Math.min(...lats)-m}&minLng=${Math.min(...lngs)-m}&maxLat=${Math.max(...lats)+m}&maxLng=${Math.max(...lngs)+m}`;
   const r = await fetch(`${API_BASE}/api/geosampa-curvas?${q}`);
   if(!r.ok) throw new Error('HTTP '+r.status+' (reinicie o servidor para carregar o endpoint novo)');
@@ -7825,7 +7871,7 @@ async function _declivBuscarCurvas(rings){
     const g=f.geometry, partes = g.type==='LineString' ? [g.coordinates] : g.type==='MultiLineString' ? g.coordinates : [];
     partes.forEach(pt=>linhas.push({h, pts:pt.map(c=> isLL ? [c[1],c[0]] : [c[0],c[1]])}));
   });
-  return { linhas, semCota, chaves, total:(gj.features||[]).length };
+  return { linhas, semCota, chaves, total:(gj.features||[]).length, margemGraus:m };
 }
 function _declivElevacao(lat,lng,linhas){
   const R=6371000, k=Math.cos(lat*Math.PI/180);
@@ -7847,6 +7893,112 @@ function _declivElevacao(lat,lng,linhas){
   return h1 + (h2-h1)*d1/(d1+d2);
 }
 function _declivDist(a,b){ return _haversineM(a[1],a[0],b[1],b[0]); }
+// ── Declividade: ruas (OSM), cortes do terreno e bússola ─────────────────────────────────────────
+let _declivRuas = [], _declivCortes = null;
+async function _declivBuscarRuas(rings){
+  try{
+    const lats=rings.flat().map(c=>c[0]), lngs=rings.flat().map(c=>c[1]), m=0.0018; // ~200 m ao redor
+    const q=`minLat=${Math.min(...lats)-m}&minLng=${Math.min(...lngs)-m}&maxLat=${Math.max(...lats)+m}&maxLng=${Math.max(...lngs)+m}`;
+    const r = await Promise.race([fetch(`${API_BASE}/api/ruas-osm?${q}`), new Promise((_,rej)=>setTimeout(()=>rej(new Error('tempo esgotado')),30000))]);
+    if(!r.ok) return [];
+    return (await r.json()).ruas || [];
+  }catch(e){ console.warn('[declividade] ruas', e); return []; }
+}
+function _declivFrame(resultado){
+  const todos = resultado.flatMap(r=>r.ring);
+  const lat0 = todos.reduce((s,c)=>s+c[0],0)/todos.length, lng0 = todos.reduce((s,c)=>s+c[1],0)/todos.length;
+  const R=6371000, k=Math.cos(lat0*Math.PI/180);
+  return { toM:c=>[(c[1]-lng0)*Math.PI/180*R*k, (c[0]-lat0)*Math.PI/180*R], fromM:m=>[lat0+m[1]/R*180/Math.PI, lng0+m[0]/(R*k)*180/Math.PI] };
+}
+function _declivRumo(v){ const a=(Math.atan2(v[0],v[1])*180/Math.PI+360)%360; return ['N','NE','L','SE','S','SO','O','NO'][Math.round(a/45)%8]; }
+// Dois cortes pelo terreno: A–A' na direção de maior declive (plano ajustado às cotas dos vértices) e B–B' perpendicular.
+function _declivCalcularCortes(resultado, linhas){
+  const F=_declivFrame(resultado);
+  const ringsM = resultado.map(r=>r.ring.map(F.toM));
+  const todosM = ringsM.flat();
+  const cen = [todosM.reduce((s,p)=>s+p[0],0)/todosM.length, todosM.reduce((s,p)=>s+p[1],0)/todosM.length];
+  const verts=[]; resultado.forEach((r,ri)=>r.ring.forEach((c,i)=>{ const h=r.cotas[i]; if(h!=null) verts.push({m:ringsM[ri][i], h}); }));
+  let dir=null, grad=0;
+  if(verts.length>=3){
+    const n=verts.length; let sx=0,sy=0,sh=0,sxx=0,syy=0,sxy=0,sxh=0,syh=0;
+    verts.forEach(v=>{ const x=v.m[0]-cen[0], y=v.m[1]-cen[1]; sx+=x; sy+=y; sh+=v.h; sxx+=x*x; syy+=y*y; sxy+=x*y; sxh+=x*v.h; syh+=y*v.h; });
+    const M=[[sxx,sxy,sx],[sxy,syy,sy],[sx,sy,n]], B=[sxh,syh,sh];
+    const det=m=>m[0][0]*(m[1][1]*m[2][2]-m[1][2]*m[2][1])-m[0][1]*(m[1][0]*m[2][2]-m[1][2]*m[2][0])+m[0][2]*(m[1][0]*m[2][1]-m[1][1]*m[2][0]);
+    const D=det(M);
+    if(Math.abs(D)>1e-6){
+      const sub=col=>M.map((row,i)=>row.map((v,j)=>j===col?B[i]:v));
+      const a=det(sub(0))/D, b=det(sub(1))/D; grad=Math.hypot(a,b);
+      if(grad>0.002) dir=[a/grad,b/grad]; // sentido em que o terreno SOBE
+    }
+  }
+  if(!dir) dir=[0,1];
+  const mk=(nome,d,o,extra)=>{
+    o=o||cen;
+    const ts=[];
+    ringsM.forEach(ring=>{ for(let i=0;i<ring.length;i++){
+      const p=ring[i], q=ring[(i+1)%ring.length], ex=q[0]-p[0], ey=q[1]-p[1];
+      const den=d[0]*ey-d[1]*ex; if(Math.abs(den)<1e-9) continue;
+      const wx=p[0]-o[0], wy=p[1]-o[1];
+      const t=(wx*ey-wy*ex)/den, u=(wx*d[1]-wy*d[0])/den;
+      if(u>=0 && u<=1) ts.push(t);
+    }});
+    if(ts.length<2) return null;
+    const tmin=Math.min(...ts), tmax=Math.max(...ts), ext=Math.max(8, 0.15*(tmax-tmin)), t0=tmin-ext, t1=tmax+ext;
+    const perfil=[]; const N=70;
+    for(let i=0;i<=N;i++){
+      const t=t0+(t1-t0)*i/N, m=[o[0]+d[0]*t, o[1]+d[1]*t], ll=F.fromM(m);
+      const h=_declivElevacao(ll[0], ll[1], linhas); if(h!=null && isFinite(h)) perfil.push({t,h});
+    }
+    if(perfil.length<10) return null;
+    const e2=Math.min(ext, Math.max(4, 0.06*(tmax-tmin))); // na planta o traço passa pouco do terreno
+    return { nome, extra, d, tmin, tmax, t0, t1, perfil, p0:[o[0]+d[0]*(tmin-e2), o[1]+d[1]*(tmin-e2)], p1:[o[0]+d[0]*(tmax+e2), o[1]+d[1]*(tmax+e2)] };
+  };
+  // Corte C: na MAIOR medida do terreno (corda mais longa entre dois vértices) — a "profundidade"
+  let cMax=0, cI=null, cJ=null; const vs=ringsM.flat();
+  for(let a=0;a<vs.length;a++) for(let b=a+1;b<vs.length;b++){ const dd=Math.hypot(vs[b][0]-vs[a][0], vs[b][1]-vs[a][1]); if(dd>cMax){ cMax=dd; cI=vs[a]; cJ=vs[b]; } }
+  let C=null;
+  if(cI && cMax>1){ const dC=[(cJ[0]-cI[0])/cMax,(cJ[1]-cI[1])/cMax]; C=mk('C',dC,cI,'maior medida do terreno'); }
+  return { A: mk('A',dir), B: mk('B',[-dir[1],dir[0]]), C, grad:grad*100, semGradiente:grad<=0.002 };
+}
+function _declivCorteSvg(c, W, H){
+  W=W||760; H=H||262;
+  const ml=60, mr=18, mt=40, mb=56, fm=v=>v.toFixed(1).replace('.',',');
+  const hs=c.perfil.map(p=>p.h); let hmin=Math.min(...hs), hmax=Math.max(...hs), span=hmax-hmin;
+  if(span<1.5){ const mid=(hmin+hmax)/2; hmin=mid-0.75; hmax=mid+0.75; span=1.5; }
+  hmin-=span*0.2; hmax+=span*0.25;
+  const Lt=c.t1-c.t0, X=t=>ml+(t-c.t0)/Lt*(W-ml-mr), Y=h=>H-mb-(h-hmin)/(hmax-hmin)*(H-mt-mb);
+  const exag=((H-mt-mb)/(hmax-hmin))/((W-ml-mr)/Lt);
+  const hAt=t=>{ const P=c.perfil; if(t<=P[0].t) return P[0].h; for(let i=1;i<P.length;i++){ if(t<=P[i].t){ const f=(t-P[i-1].t)/((P[i].t-P[i-1].t)||1); return P[i-1].h+(P[i].h-P[i-1].h)*f; } } return P[P.length-1].h; };
+  const h1=hAt(c.tmin), h2=hAt(c.tmax), L=c.tmax-c.tmin, dh=h2-h1, pct=Math.abs(dh)/L*100;
+  const cor=pct>_DECLIV_LIMITE?'#dc2626':'#16a34a';
+  let o=`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" width="100%" style="background:#fff;border:1px solid #e5e7eb;border-radius:8px;font-family:sans-serif;">`;
+  for(let i=0;i<=4;i++){ const h=hmin+(hmax-hmin)*i/4, y=Y(h); o+=`<line x1="${ml}" y1="${y}" x2="${W-mr}" y2="${y}" stroke="#eef0f3"/><text x="${ml-6}" y="${y+3}" text-anchor="end" font-size="10" fill="#6b7280">${fm(h)}</text>`; }
+  o+=`<text x="12" y="${(mt+H-mb)/2}" font-size="10" fill="#6b7280" transform="rotate(-90 12 ${(mt+H-mb)/2})" text-anchor="middle">Cota (m)</text>`;
+  o+=`<rect x="${X(c.tmin)}" y="${mt-8}" width="${X(c.tmax)-X(c.tmin)}" height="${H-mb-mt+8}" fill="#e3f4f5"/>`;
+  const path=c.perfil.map((p,i)=>(i?'L':'M')+X(p.t).toFixed(1)+','+Y(p.h).toFixed(1)).join(' ');
+  o+=`<path d="${path} L${X(c.perfil[c.perfil.length-1].t)},${H-mb} L${X(c.perfil[0].t)},${H-mb} Z" fill="#e9dfc6"/><path d="${path}" fill="none" stroke="#7c5a2b" stroke-width="2.6"/>`;
+  [[c.tmin,h1],[c.tmax,h2]].forEach(([t,h],i)=>{
+    o+=`<line x1="${X(t)}" y1="${mt-8}" x2="${X(t)}" y2="${H-mb}" stroke="#0e7c86" stroke-dasharray="5 3"/><circle cx="${X(t)}" cy="${Y(h)}" r="4" fill="#0e7c86" stroke="#fff"/>`;
+    o+=`<text x="${X(t)+(i?-6:6)}" y="${Y(h)-8}" text-anchor="${i?'end':'start'}" font-size="10.5" font-weight="700" fill="#0e7c86">${fm(h)} m</text>`;
+  });
+  o+=`<line x1="${X(c.tmin)}" y1="${Y(h1)}" x2="${X(c.tmax)}" y2="${Y(h2)}" stroke="${cor}" stroke-width="2" stroke-dasharray="7 4"/>`;
+  o+=`<text x="${(X(c.tmin)+X(c.tmax))/2}" y="${mt-12}" text-anchor="middle" font-size="11" font-weight="700" fill="#0e7c86">limites do terreno (${L.toFixed(1).replace('.',',')} m)</text>`;
+  o+=`<text x="${W-mr}" y="14" text-anchor="end" font-size="12" font-weight="700" fill="${cor}">Declividade no corte: ${pct.toFixed(1).replace('.',',')}% (${dh>=0?'+':''}${dh.toFixed(2).replace('.',',')} m em ${L.toFixed(1).replace('.',',')} m) ${pct>_DECLIV_LIMITE?'— acima de '+_DECLIV_LIMITE+'%':'— dentro de '+_DECLIV_LIMITE+'%'}</text>`;
+  o+=`<text x="${ml}" y="14" font-size="12" font-weight="700" fill="#111">Corte ${c.nome}–${c.nome}'${c.extra?' — '+c.extra:''}</text>`;
+  const dA=[-c.d[0],-c.d[1]];
+  o+=`<text x="${ml+2}" y="${H-mb+31}" font-size="11" font-weight="700" fill="#111">${c.nome} (${_declivRumo(dA)})</text><text x="${W-mr}" y="${H-mb+31}" text-anchor="end" font-size="11" font-weight="700" fill="#111">${c.nome}' (${_declivRumo(c.d)})</text>`;
+  const passo=Lt>120?20:(Lt>60?10:5);
+  for(let dd=0; dd<=Lt; dd+=passo){ const x=X(c.t0+dd); o+=`<line x1="${x}" y1="${H-mb}" x2="${x}" y2="${H-mb+4}" stroke="#9ca3af"/><text x="${x}" y="${H-mb+15}" text-anchor="middle" font-size="9.5" fill="#6b7280">${dd}</text>`; }
+  o+=`<text x="${W/2}" y="${H-4}" text-anchor="middle" font-size="9.5" fill="#6b7280">Distância ao longo do corte (m) — escala vertical exagerada ≈ ${exag.toFixed(1).replace('.',',')}×</text>`;
+  return o+'</svg>';
+}
+function _declivCortesHtml(){
+  if(!_declivCortes || (!_declivCortes.A && !_declivCortes.B && !_declivCortes.C)) return '';
+  const c=_declivCortes;
+  const info = c.semGradiente ? 'Terreno praticamente plano pelas cotas dos vértices — cortes nos eixos Norte–Sul e Leste–Oeste.' : `Corte A–A' na direção de maior declive (média ≈ ${c.grad.toFixed(1).replace('.',',')}%, sobe para ${_declivRumo(c.A.d)}); corte B–B' perpendicular; corte C–C' na maior medida do terreno (profundidade).`;
+  return `<div style="margin:10px 0 4px;font-weight:700;">📐 Cortes do terreno (perfil do solo)</div><div style="font-size:10.5px;color:#6b7280;margin-bottom:6px;">${info} Perfil estimado pelas curvas de nível — as linhas A–A', B–B' e C–C' aparecem tracejadas na planta.</div>`
+    + (c.A?`<div style="margin-bottom:8px;">${_declivCorteSvg(c.A)}</div>`:'') + (c.B?`<div style="margin-bottom:8px;">${_declivCorteSvg(c.B)}</div>`:'') + (c.C?`<div style="margin-bottom:8px;">${_declivCorteSvg(c.C)}</div>`:'');
+}
 // Desenho esquemático do perímetro (norte para cima): trechos coloridos pela declividade,
 // vértices V1…Vn e rótulos T#/% — os trechos curtos só ganham rótulo se estiverem acima do limite.
 function _declivSvg(resultado, W, H, view){
@@ -7862,8 +8014,15 @@ function _declivSvg(resultado, W, H, view){
   const X=m=>(X0(m)-W/2)*view.z+W/2+view.px, Y=m=>(Y0(m)-H/2)*view.z+H/2+view.py;
   const cx=X([ (minX+maxX)/2, 0 ]), cy=Y([0,(minY+maxY)/2]);
   let out=`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" width="100%" style="max-height:${W>800?'78vh':'340px'};background:#fafaf7;cursor:${W>800?'grab':'zoom-in'};border:1px solid #e5e7eb;border-radius:8px;font-family:sans-serif;">`;
+  const _ruasPx = (_declivRuas||[]).filter(r=>r.pts&&r.pts.length>=2).map(r=>({ name:r.name, P:r.pts.map(c=>{const m=toM(c);return [X(m),Y(m)];}) }));
+  _ruasPx.forEach(r=>{
+    const d=r.P.map((p,i)=>(i?'L':'M')+p[0].toFixed(1)+','+p[1].toFixed(1)).join(' ');
+    out+=`<path d="${d}" fill="none" stroke="#cdd3da" stroke-width="11" stroke-linecap="round" stroke-linejoin="round"/><path d="${d}" fill="none" stroke="#fff" stroke-width="8.5" stroke-linecap="round" stroke-linejoin="round"/>`;
+  });
+  const _arestasPx = [];
   resultado.forEach(r=>{
     const P=r.ring.map(c=>{const m=toM(c);return [X(m),Y(m)];});
+    P.forEach((p,i)=>_arestasPx.push([p,P[(i+1)%P.length]]));
     out+=`<polygon points="${P.map(p=>p.join(',')).join(' ')}" fill="#f1efe7" stroke="none"/>`;
     r.trechos.forEach((tr,i)=>{
       const a=P[i], b=P[(i+1)%P.length];
@@ -7885,7 +8044,41 @@ function _declivSvg(resultado, W, H, view){
       out+=`<text x="${p[0]+dx/dl*13}" y="${p[1]+dy/dl*13+3.5}" text-anchor="middle" font-size="11" font-weight="700" fill="#111">V${i+1}</text>`;
     });
   });
-  out+=`<g transform="translate(${W-34},34)"><circle r="16" fill="#fff" stroke="#9ca3af"/><path d="M0,-12 L5,6 L0,2 L-5,6 Z" fill="#374151"/><text y="-17" text-anchor="middle" font-size="10" font-weight="700" fill="#374151">N</text></g>`;
+  // linhas dos cortes A–A' e B–B'
+  if(_declivCortes){
+    ['A','B','C'].forEach(k=>{
+      const c=_declivCortes[k]; if(!c) return;
+      const a=[X(c.p0),Y(c.p0)], b=[X(c.p1),Y(c.p1)];
+      const cl=p=>[Math.max(12,Math.min(W-12,p[0])),Math.max(12,Math.min(H-12,p[1]))];
+      out+=`<line x1="${a[0]}" y1="${a[1]}" x2="${b[0]}" y2="${b[1]}" stroke="#111" stroke-width="1.6" stroke-dasharray="7 4"/>`;
+      [[cl(a),k],[cl(b),k+"'"]].forEach(([p,t])=>{ out+=`<circle cx="${p[0]}" cy="${p[1]}" r="9" fill="#111"/><text x="${p[0]}" y="${p[1]+3.5}" text-anchor="middle" font-size="10" font-weight="700" fill="#fff">${t}</text>`; });
+    });
+  }
+  // nomes das ruas (texto alinhado com o traçado, longe das arestas do terreno)
+  {
+    const dEdge=(x,y)=>{ let m=1e9; _arestasPx.forEach(([p,q])=>{ const dx=q[0]-p[0], dy=q[1]-p[1], l2=dx*dx+dy*dy; let t=l2>0?((x-p[0])*dx+(y-p[1])*dy)/l2:0; t=Math.max(0,Math.min(1,t)); const dd=Math.hypot(p[0]+t*dx-x,p[1]+t*dy-y); if(dd<m) m=dd; }); return m; };
+    const porNome={}; _ruasPx.forEach(r=>{ (porNome[r.name]=porNome[r.name]||[]).push(r.P); });
+    const colocados=[]; const fs=W>800?12:10;
+    Object.entries(porNome).map(([nome,vias])=>{
+      let best=null;
+      vias.forEach(P=>{ for(let i=0;i<P.length-1;i++){
+        const a=P[i], b=P[i+1], L=Math.hypot(b[0]-a[0],b[1]-a[1]); const n=Math.max(1,Math.floor(L/8));
+        for(let j=0;j<=n;j++){ const x=a[0]+(b[0]-a[0])*j/n, y=a[1]+(b[1]-a[1])*j/n;
+          if(x<30||x>W-30||y<20||y>H-34) continue;
+          const dd=dEdge(x,y); if(dd<14) continue;
+          const sc=(dd>=26?0:1000)+dd; // preferência: perto do terreno, mas sem cobrir as etiquetas T/V
+          let ang=Math.atan2(b[1]-a[1],b[0]-a[0])*180/Math.PI; if(ang>90) ang-=180; if(ang<-90) ang+=180;
+          if(!best||sc<best.sc) best={x,y,ang,sc};
+        } } });
+      return {nome,best};
+    }).filter(o=>o.best).sort((u,v)=>u.best.sc-v.best.sc).slice(0,10).forEach(o=>{
+      if(colocados.some(c=>Math.hypot(c[0]-o.best.x,c[1]-o.best.y)<80)) return;
+      colocados.push([o.best.x,o.best.y]);
+      out+=`<text transform="translate(${o.best.x.toFixed(1)},${o.best.y.toFixed(1)}) rotate(${o.best.ang.toFixed(1)})" text-anchor="middle" dy="3.5" font-size="${fs}" font-style="italic" font-weight="600" fill="#475569" stroke="#fff" stroke-width="3.2" paint-order="stroke" stroke-linejoin="round">${String(o.nome).replace(/[<&]/g,'')}</text>`;
+    });
+  }
+  // bússola (norte para cima)
+  out+=`<g transform="translate(${W-40},46)"><circle r="26" fill="#fff" stroke="#9ca3af"/><circle r="2" fill="#374151"/><path d="M0,-21 L5.5,0 L0,-4 L-5.5,0 Z" fill="#dc2626"/><path d="M0,21 L5.5,0 L0,4 L-5.5,0 Z" fill="#9ca3af"/><path d="M-21,0 L0,-3.5 L-4,0 L0,3.5 Z" fill="#d1d5db"/><path d="M21,0 L0,-3.5 L4,0 L0,3.5 Z" fill="#d1d5db"/><text y="-29" text-anchor="middle" font-size="11" font-weight="800" fill="#dc2626">N</text><text y="38" text-anchor="middle" font-size="9" font-weight="700" fill="#6b7280">S</text><text x="-32" y="3.5" text-anchor="middle" font-size="9" font-weight="700" fill="#6b7280">O</text><text x="32" y="3.5" text-anchor="middle" font-size="9" font-weight="700" fill="#6b7280">L</text></g>`;
   out+=`<g font-size="11"><rect x="10" y="${H-26}" width="12" height="4" fill="#16a34a"/><text x="27" y="${H-21}">até ${_DECLIV_LIMITE}%</text><rect x="95" y="${H-26}" width="12" height="4" fill="#dc2626"/><text x="112" y="${H-21}">acima de ${_DECLIV_LIMITE}%</text></g>`;
   return out+'</svg>';
 }
@@ -7934,7 +8127,15 @@ async function declividadePerimetro(id){
   if(!rings.length){ alert('Este terreno não tem polígono desenhado — a declividade do perímetro precisa do polígono.'); return; }
   showToast('📐 Buscando curvas de nível no GeoSampa…');
   let cv;
-  try{ cv = await _declivBuscarCurvas(rings); }catch(e){ alert('Não consegui buscar as curvas de nível: '+e.message); return; }
+  try{
+    // Em terreno plano pode não haver curva de nível a menos de ~90 m: amplia a busca (≈330 m, depois ≈900 m).
+    for(const mg of [0.0008, 0.003, 0.008]){
+      cv = await _declivBuscarCurvas(rings, mg);
+      if(cv.linhas.length) break;
+      if(mg < 0.008) showToast('📐 Sem curvas de nível por perto — ampliando a busca…');
+    }
+  }catch(e){ alert('Não consegui buscar as curvas de nível: '+e.message); return; }
+  if(cv.linhas.length && cv.margemGraus > 0.0008) showToast('⚠️ As curvas de nível mais próximas estão a mais de 90 m (terreno plano?) — declividade aproximada.', 9000);
   if(!cv.linhas.length){
     alert('O GeoSampa não devolveu curvas de nível utilizáveis nesta área.\n\nFeições recebidas: '+cv.total+' | sem cota legível: '+cv.semCota+'\nCampos da camada: '+((cv.chaves||[]).join(', ')||'—')+'\n\nMe envie essa mensagem para eu ajustar a leitura da cota.');
     return;
@@ -7952,6 +8153,10 @@ async function declividadePerimetro(id){
     return { ring, cotas, trechos };
   });
   _declivUltimo = resultado;
+  _declivCortes = null; _declivRuas = [];
+  try{ _declivCortes = _declivCalcularCortes(resultado, cv.linhas); }catch(e){ console.warn('[declividade] cortes', e); }
+  showToast('📐 Buscando nomes das ruas…', 4000);
+  try{ _declivRuas = await _declivBuscarRuas(rings); }catch(_){ _declivRuas = []; }
   _declivLimpar();
   _declivLayer = L.layerGroup().addTo(map);
   resultado.forEach(r=>{
@@ -7980,8 +8185,8 @@ async function declividadePerimetro(id){
   d.style.cssText='position:fixed;right:16px;bottom:16px;z-index:99998;background:#fff;border-radius:10px;box-shadow:0 8px 30px rgba(0,0,0,.3);width:min(760px,94vw);max-height:70vh;display:flex;flex-direction:column;font:12px sans-serif;';
   d.innerHTML=`<div style="padding:10px 14px;border-bottom:1px solid #e5e7eb;display:flex;justify-content:space-between;align-items:center;"><b>📐 Declividade do perímetro — ${String(t.endereco||'').replace(/</g,'&lt;')}</b><span><button class="btn-export" style="width:auto;display:inline-block;padding:3px 10px;margin-right:6px;" onclick="_declivImprimir()">🖨️ Imprimir / PDF</button><button class="btn-export" style="width:auto;display:inline-block;padding:3px 10px;" onclick="_declivLimpar();this.closest('#declividade-modal').remove()">Fechar e limpar mapa</button></span></div>
   <div style="padding:8px 14px;background:${acima.length?'#fef2f2':'#f0fdf4'};color:${acima.length?'#991b1b':'#166534'};font-weight:700;">${acima.length?`⚠️ ${acima.length} de ${todos.length} trecho(s) acima de ${_DECLIV_LIMITE}% — maior: T${max.n} (${max.pct.toFixed(1)}%)`:(max?`✓ Todos os trechos dentro de ${_DECLIV_LIMITE}% — maior: T${max.n} (${max.pct.toFixed(1)}%)`:'Sem dados de cota suficientes')}${semDado?` · ${semDado} trecho(s) sem dado`:''}</div>
-  <div class="decliv-print" style="overflow:auto;padding:0 14px;"><h3 style="display:none">Declividade do perímetro — ${String(t.endereco||'').replace(/</g,'&lt;')}</h3><div style="margin:10px 0 4px;" title="Clique para ampliar (zoom e arrastar)" onclick="_declivZoomAbrir()">${_declivSvg(resultado)}</div><div style="font-size:10px;color:#6b7280;margin-bottom:4px;">🔍 Clique no desenho para ampliar — roda do mouse = zoom, arrastar = mover.</div><table style="width:100%;border-collapse:collapse;margin:8px 0;"><thead><tr style="text-align:left;border-bottom:2px solid #e5e7eb;"><th>Trecho</th><th>Vértices</th><th style="text-align:right">Compr. (m)</th><th style="text-align:right">Cota ini. (m)</th><th style="text-align:right">Cota fim (m)</th><th style="text-align:right">Desnível (m)</th><th style="text-align:right">Declividade</th><th>Situação</th></tr></thead><tbody>${linhasHtml}</tbody></table></div>
-  <div style="padding:8px 14px;border-top:1px solid #e5e7eb;color:#6b7280;font-size:11px;line-height:1.4;">Estimativa: cota de cada vértice interpolada entre as curvas de nível do GeoSampa (${cv.linhas.length} segmentos lidos). Declividade = |desnível| ÷ comprimento do trecho. Não substitui levantamento planialtimétrico — confirmar antes de decidir custo de obra.</div>`;
+  <div class="decliv-print" style="overflow:auto;padding:0 14px;"><h3 style="display:none">Declividade do perímetro — ${String(t.endereco||'').replace(/</g,'&lt;')}</h3><div style="margin:10px 0 4px;" title="Clique para ampliar (zoom e arrastar)" onclick="_declivZoomAbrir()">${_declivSvg(resultado)}</div><div style="font-size:10px;color:#6b7280;margin-bottom:4px;">🔍 Clique no desenho para ampliar — roda do mouse = zoom, arrastar = mover.</div>${_declivCortesHtml()}<table style="width:100%;border-collapse:collapse;margin:8px 0;"><thead><tr style="text-align:left;border-bottom:2px solid #e5e7eb;"><th>Trecho</th><th>Vértices</th><th style="text-align:right">Compr. (m)</th><th style="text-align:right">Cota ini. (m)</th><th style="text-align:right">Cota fim (m)</th><th style="text-align:right">Desnível (m)</th><th style="text-align:right">Declividade</th><th>Situação</th></tr></thead><tbody>${linhasHtml}</tbody></table></div>
+  <div style="padding:8px 14px;border-top:1px solid #e5e7eb;color:#6b7280;font-size:11px;line-height:1.4;">Estimativa: cota de cada vértice interpolada entre as curvas de nível do GeoSampa (${cv.linhas.length} segmentos lidos${cv.margemGraus>0.0008?'; busca ampliada para ≈'+Math.round(cv.margemGraus*111000)+' m ao redor — curvas distantes, resultado aproximado':''}). Declividade = |desnível| ÷ comprimento do trecho. Não substitui levantamento planialtimétrico — confirmar antes de decidir custo de obra.</div>`;
   document.body.appendChild(d);
   // janela móvel: arrastar pela barra do título
   const barra=d.firstElementChild; barra.style.cursor='move'; barra.style.userSelect='none'; barra.title='Arraste para mover a janela';
@@ -11474,6 +11679,57 @@ function _cdCopiarContribuintes(k){
   (navigator.clipboard ? navigator.clipboard.writeText(txt) : Promise.reject()).then(()=>showToast('📋 '+c.unidades.length+' códigos de contribuinte copiados.')).catch(()=>{ prompt('Copie os códigos (Ctrl+C):', txt); });
 }
 
+// Percorre os terrenos, descobre os que estão em condomínio (CD) e grava `cd_unidades` (só onde ainda não existe).
+// Prévia + confirmação antes de gravar. Não altera nenhum outro campo.
+async function cdBuscarTodos(){
+  if(terrenos.length < 450){ alert('Os terrenos ainda não carregaram por completo ('+terrenos.length+' de ~540).\n\nDê Ctrl+F5, espere o contador do topo chegar em ~540 e tente de novo.'); return; }
+  const soAtivos = confirm('Buscar só nos terrenos ATIVOS (exclui Descartado e Indisponível)?\n\nOK = só ativos (mais rápido) · Cancelar = todos (pode levar vários minutos)');
+  const alvos = terrenos.filter(t=>!t._excluido && (!soAtivos || !/^(8|9)\./.test(String(t.status||''))) && !(t.cd_unidades && Object.keys(t.cd_unidades).length));
+  if(!alvos.length){ alert('Nenhum terreno pendente.'); return; }
+  const unidadesPorChave = {}, achados = [];
+  let feitos = 0, falhas = 0;
+  const pausa = ms=>new Promise(r=>setTimeout(r,ms));
+  showToast('🏢 Procurando condomínios em '+alvos.length+' terrenos…', 6000);
+  for(const t of alvos){
+    feitos++;
+    if(feitos%15===0) showToast('🏢 Procurando… '+feitos+'/'+alvos.length+' (achados: '+achados.length+')', 3000);
+    try{
+      let polys = t.polygons; if(typeof polys==='string'){ try{ polys=JSON.parse(polys); }catch(_){ polys=null; } }
+      let lat=t.lat, lng=t.lng;
+      if(polys && polys[0] && polys[0].length>=3){ const c = polygonCentroid(polys[0]); lat=c[0]; lng=c[1]; }
+      if(lat==null || lng==null) continue;
+      const r = await fetch(`${API_BASE}/api/geosampa-lote-ponto?lat=${lat}&lng=${lng}`);
+      if(!r.ok){ falhas++; continue; }
+      const gj = await r.json();
+      const cands = _cdCandidatosDeFeatures(gj.features||[]);
+      if(cands.length) achados.push({ t, cands });
+    }catch(e){ falhas++; }
+    await pausa(120);
+  }
+  if(!achados.length){ alert('Nenhum terreno em condomínio encontrado.'+(falhas?'\n('+falhas+' consultas falharam — confira se o servidor está ligado.)':'')); return; }
+  // busca as unidades de cada condomínio (uma vez por condomínio)
+  showToast('🏢 Buscando unidades de '+achados.length+' terreno(s) em condomínio…', 6000);
+  for(const a of achados){
+    for(const c of a.cands){
+      const k = _cdChave(c.st,c.qd,c.cd);
+      if(unidadesPorChave[k] !== undefined) continue;
+      try{ unidadesPorChave[k] = await _cdFetch(c.st,c.qd,c.cd); }catch(e){ unidadesPorChave[k] = null; }
+      await pausa(200);
+    }
+  }
+  const plano = achados.map(a=>{ const m={}; a.cands.forEach(c=>{ const k=_cdChave(c.st,c.qd,c.cd); if(unidadesPorChave[k]) m[k]=unidadesPorChave[k]; }); return { t:a.t, mapa:m }; }).filter(x=>Object.keys(x.mapa).length);
+  if(!plano.length){ alert('Achei terrenos em condomínio, mas o GeoSampa não devolveu as unidades. Tente de novo mais tarde.'); return; }
+  const msg = `Gravar a lista de unidades em ${plano.length} terreno(s)?\n\n`+plano.slice(0,25).map(x=>'• '+(x.t.endereco||x.t.id)+' → '+Object.values(x.mapa).map(c=>'CD '+c.cond+' ('+c.n+' unid.)').join(', ')).join('\n')+(plano.length>25?'\n… e mais '+(plano.length-25):'')+'\n\n(Só preenche o campo novo de unidades; nada existente é alterado.)';
+  if(!confirm(msg)) return;
+  let ok=0, erro=[];
+  for(const x of plano){
+    try{ await dbUpdateTerreno(String(x.t.id), { cd_unidades: x.mapa }); x.t.cd_unidades = x.mapa; ok++; }
+    catch(e){ console.error('[cd-todos]', x.t.endereco, e); erro.push(x.t.endereco); }
+  }
+  showToast('🏢 Unidades gravadas em '+ok+' terreno(s)'+(erro.length?' — falhas: '+erro.length:''), 8000);
+  if(erro.length) alert('Falharam:\n'+erro.join('\n'));
+}
+
 function getLotesFromForm(){
   return [...document.querySelectorAll('#f-lotes-list > div')]
     .map(row=>({
@@ -11542,6 +11798,14 @@ function renderCorretorExclusividade(t){
         ✅ Prazo de exclusividade de <b>${escHtml(t.corretor||'')}</b> encerrado em ${formatAtaDate(t.corretor_prazo_fim)} — já pode trabalhar este terreno com outro corretor.${motivoHtml}
       </div>`;
     }
+  }
+  // NOVO: exclusividade do corretor atual (terreno ativo, após troca de corretor)
+  if(!t.corretor_prazo_fim && t.corretor_excl_fim){
+    const fim2 = new Date(t.corretor_excl_fim+'T00:00:00');
+    const d2 = Math.round((fim2-hoje)/86400000);
+    bannerHtml += d2 > 0
+      ? `<div style="font-size:11px;padding:7px 10px;background:#fff7ed;border:1px solid #fed7aa;border-radius:8px;color:#9a3412;line-height:1.4;margin-bottom:4px;">🔒 Exclusividade de <b>${escHtml(t.corretor||'')}</b> de ${formatAtaDate(t.corretor_excl_inicio)} até <b>${formatAtaDate(t.corretor_excl_fim)}</b> — faltam ${d2} dia${d2!==1?'s':''}.</div>`
+      : `<div style="font-size:11px;padding:7px 10px;background:#f0fdf4;border:1px solid #bbf7d0;border-radius:8px;color:#166534;line-height:1.4;margin-bottom:4px;">✅ Exclusividade de <b>${escHtml(t.corretor||'')}</b> encerrada em ${formatAtaDate(t.corretor_excl_fim)}.</div>`;
   }
   // Histórico = linha do tempo dos corretores cadastrados: o atual no topo
   // (marcado "atual") e, abaixo, os anteriores do mais recente ao mais antigo.
@@ -11993,6 +12257,8 @@ async function saveTerreno(){
   let corretor_desde      = _existing.corretor_desde      || null;
   let corretor_descarte   = _existing.corretor_descarte   || null;
   let corretor_prazo_fim  = _existing.corretor_prazo_fim  || null;
+  let _exclInicio = _existing.corretor_excl_inicio || null;
+  let _exclFim    = _existing.corretor_excl_fim    || null;
   const _trocouCorretor = !!(_existing.corretor && corretor && _existing.corretor !== corretor);
   if(_trocouCorretor){
     corretor_hist.push({
@@ -12006,6 +12272,10 @@ async function saveTerreno(){
     corretor_desde = _hoje; // o novo corretor vale a partir do dia em que foi cadastrado
     corretor_descarte = null;
     corretor_prazo_fim = null;
+    // NOVO (aditivo): nova exclusividade de 1 ano p/ o corretor novo, mesmo com o terreno ativo
+    _exclInicio = _dataForm || _hoje;
+    { const _d = new Date(_exclInicio+'T00:00:00'); _d.setFullYear(_d.getFullYear()+1);
+      _exclFim = isNaN(_d) ? null : _d.toISOString().slice(0,10); }
   } else if(!corretor_desde && corretor){
     corretor_desde = _dataForm || _hoje;
   }
@@ -12053,6 +12323,7 @@ async function saveTerreno(){
     area:      document.getElementById('f-area').value.trim(),
     corretor,
     corretor_hist: _corretorHistFinal, corretor_desde, corretor_descarte, corretor_prazo_fim,
+    ...(_exclInicio ? { corretor_excl_inicio:_exclInicio, corretor_excl_fim:_exclFim } : {}),
     motivo_descarte: motivoDescarte,
     zoneamento:document.getElementById('f-zone').value.trim(),
     setor:     document.getElementById('f-setor').value.trim(),
